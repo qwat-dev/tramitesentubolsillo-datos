@@ -1,0 +1,65 @@
+name: Catálogo
+
+on:
+  schedule:
+    - cron: "17 9 * * 1"   # lunes 09:17 UTC (06:17 en Chile en verano)
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["pipeline/**", "tests/**", ".github/workflows/catalogo.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: catalogo
+  cancel-in-progress: false
+
+env:
+  URL_PUBLICADA: https://qwat-dev.github.io/tramitesentubolsillo-datos
+
+jobs:
+  pruebas:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: python -I -m unittest discover -s tests -v
+
+  generar:
+    needs: pruebas
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      cambio: ${{ steps.catalogo.outputs.cambio }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Descargar, limpiar y validar
+        id: catalogo
+        env:
+          CHILEATIENDE_TOKEN: ${{ secrets.CHILEATIENDE_TOKEN }}
+        run: python -I pipeline/catalogo.py --salida sitio --anterior "$URL_PUBLICADA/version.json"
+      - uses: actions/upload-pages-artifact@v5
+        if: steps.catalogo.outputs.cambio == 'true'
+        with:
+          path: sitio
+
+  publicar:
+    needs: generar
+    if: needs.generar.outputs.cambio == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.despliegue.outputs.page_url }}
+    steps:
+      - id: despliegue
+        uses: actions/deploy-pages@v5
